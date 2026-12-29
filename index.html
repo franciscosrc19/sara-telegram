@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="mkp-app" content="1">
+<meta name="mkp-app" content="2">
 <title>S.A.R.A.</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -63,6 +63,9 @@
   const tg = window.Telegram && window.Telegram.WebApp, dentro = !!(tg && tg.initData !== undefined && tg.platform && tg.platform !== "unknown");
   const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
   const hash = new URLSearchParams(location.hash.slice(1));
+  // encima = abierta sobre un grupo: ahí no hay sendData, el comando se deja escrito en ese mismo chat
+  const inicio = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || new URLSearchParams(location.search).get("tgWebAppStartParam") || "");
+  const suelta = dentro && !inicio && !hash.get("v"), encima = hash.get("m") === "g" || !!inicio || suelta;
   let D = {}; try { D = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((hash.get("d") || "").replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)))); } catch (_) {}
   const grupos = D.g || [], modulos = D.m || [], rutinas = D.r || [], consultas = D.q || [];
   const MAX = 4096, bytes = s => new TextEncoder().encode(s).length;
@@ -125,7 +128,7 @@
       pinta: () => caja(1, "PRs", area("urls", "Ligas de los PRs, una por renglón *", "https://…/pull-requests/123/details") + chk("otra", "Volver a revisar aunque ya los haya visto")),
       cmd: () => { const l = String(v.urls || "").split(/\s+/).filter(Boolean); if (!l.length) return { falta: "Pega la liga del PR." };
         if (l.some(x => !/^https:\/\/\S+\/pull-requests\/\d+/.test(x))) return { falta: "Hay una liga que no es de un PR." };
-        return { c: `${v.otra ? "/reintentar" : "/pr"} ${l.join("\n")}`, n: l.length === 1 ? "1 PR." : `${l.length} PRs.` }; } },
+        return { c: `${v.otra ? "/reintentar" : "/pr"} ${l.join(encima ? " " : "\n")}`, n: l.length === 1 ? "1 PR." : `${l.length} PRs.` }; } },
     ram: { ic: "🌿", t: "Crear ramas", s: "Tus ramas DEV y FT, con sus logs y variables", b: "Crear ramas", rec: 1,
       ini: { hu: "", emp: "", repo: "", pi: "", tipo: "ambas", base: "" },
       pinta: () => huCaja(1) + caja(2, "Repo", texto("repo", "Repo *", "Nombre completo del repo") + texto("emp", "Número de empleado *", "1234567", 'inputmode="numeric"') + texto("pi", "PI (opcional)", "PI1")) +
@@ -152,7 +155,22 @@
   const recs = k => { try { return JSON.parse(localStorage.getItem("sara_" + k)) || []; } catch (_) { return []; } };
   const recordar = (k, c) => { if (!P[k].rec) return; try { localStorage.setItem("sara_" + k, JSON.stringify([{ c, v }, ...recs(k).filter(x => x.c !== c)].slice(0, 5))); } catch (_) {} };
 
+  const cabe = c => c.length <= 256 && !c.includes("\n");
+  async function copiar(c) {
+    try { await navigator.clipboard.writeText(c); return true; } catch (_) {}
+    const t = document.createElement("textarea"); t.value = c; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch (_) {} t.remove(); return ok;
+  }
+  function dejarEnChat(c) {
+    if (cabe(c)) { try { suelta ? tg.switchInlineQuery(c, ["groups"]) : tg.switchInlineQuery(c); return; } catch (_) {} }
+    copiar(c).then(ok => {
+      if (!ok) { $("#enviar").disabled = false; $("#aviso").textContent = "No pude copiarlo. Escríbelo como mensaje en el chat."; return; }
+      const fin = () => tg.close(), m = "Copiado. Pégalo en el chat y mándalo.";
+      try { tg.showAlert(m, fin); } catch (_) { $("#aviso").textContent = m; }
+    });
+  }
   function mandar(c) {
+    if (encima && dentro) { dejarEnChat(c); return true; }
     const dato = JSON.stringify({ v: 1, c, g: destino });
     if (bytes(dato) > MAX) return false;
     if (dentro) { try { tg.sendData(dato); } catch (_) { return false; } } else window.saraMando = dato;
@@ -160,7 +178,12 @@
   }
   function revisar() {
     const r = P[vista].cmd(), a = $("#aviso"); let m = r.falta || r.n || "", mal = false;
-    if (r.c && bytes(JSON.stringify({ v: 1, c: r.c, g: destino })) > MAX) { m = r.largo || "Es muy largo para mandarlo desde aquí. Mándalo como mensaje en el chat."; mal = true; r.c = ""; }
+    if (r.c && (encima ? r.c.length : bytes(JSON.stringify({ v: 1, c: r.c, g: destino }))) > MAX) { m = r.largo || "Es muy largo para mandarlo desde aquí. Mándalo como mensaje en el chat."; mal = true; r.c = ""; }
+    if (encima) {
+      if (r.c && cabe(r.c)) r.c = r.c.trim();
+      $("#enviar").textContent = r.c && !cabe(r.c) ? "Copiar para el chat" : P[vista].b;
+      if (r.c) m = (m ? m + " " : "") + (cabe(r.c) ? "Luego toca la tarjeta «Mandar» que sale en el chat." : "Lo pegas en el chat y lo mandas.");
+    }
     if (!dentro && r.c) { m = "Vista previa: fuera de Telegram no se manda."; }
     $("#enviar").disabled = !r.c; a.textContent = m; a.classList.toggle("mal", mal); return r;
   }
@@ -208,7 +231,7 @@
 
   if (D.o) destino = String(D.o);
   if (dentro) { tg.ready(); tg.expand(); if (tg.BackButton) tg.BackButton.onClick(menu); }
-  const k = hash.get("v"); hay(k) ? abrir(k) : menu();
+  const k = hash.get("v") || inicio; hay(k) ? abrir(k) : menu();
   $("#carga").hidden = true;
 })();
 </script>
